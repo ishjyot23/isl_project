@@ -4,10 +4,21 @@ import numpy as np
 import mediapipe as mp
 from tqdm import tqdm
 
+# =============================
 # SETTINGS
-DATASET_PATH = "D:\capstone\isl_project\isl_videos"
-OUTPUT_PATH = "D:\capstone\isl_project\processed_data"
+# =============================
+
+DATASET_PATH = r"D:\capstone\isl_project\isl_videos_short"
+OUTPUT_PATH = r"D:\capstone\isl_project\processed_data"
+
 SEQUENCE_LENGTH = 30
+STRIDE = 10   # overlap window to generate more samples
+
+os.makedirs(OUTPUT_PATH, exist_ok=True)
+
+# =============================
+# MEDIAPIPE SETUP
+# =============================
 
 mp_hands = mp.solutions.hands
 hands = mp_hands.Hands(
@@ -16,95 +27,124 @@ hands = mp_hands.Hands(
     min_detection_confidence=0.5
 )
 
-os.makedirs(OUTPUT_PATH, exist_ok=True)
+# =============================
+# KEYPOINT EXTRACTION
+# =============================
 
 def extract_keypoints(results):
-    keypoints = np.zeros(126)  # 21*3*2 hands
+
+    keypoints = np.zeros(126)
 
     if results.multi_hand_landmarks:
+
         for i, hand_landmarks in enumerate(results.multi_hand_landmarks):
+
             if i >= 2:
                 break
-            hand_array = np.array(
+
+            landmarks = np.array(
                 [[lm.x, lm.y, lm.z] for lm in hand_landmarks.landmark]
-            ).flatten()
+            )
+
+            # wrist = landmark 0
+            wrist = landmarks[0]
+
+            # convert to relative coordinates
+            landmarks = landmarks - wrist
+
+            # normalize scale (optional but helpful)
+            max_val = np.max(np.abs(landmarks))
+            if max_val > 0:
+                landmarks = landmarks / max_val
+
+            hand_array = landmarks.flatten()
+
             keypoints[i*63:(i+1)*63] = hand_array
 
     return keypoints
 
 
+
+# =============================
+# VIDEO PROCESSING
+# =============================
+
 def process_video(video_path):
+
     cap = cv2.VideoCapture(video_path)
-    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
 
-    if total_frames < SEQUENCE_LENGTH:
-        cap.release()
-        return None
-
-    frame_indices = np.linspace(
-        0, total_frames - 1, SEQUENCE_LENGTH, dtype=int
-    )
-
-    sequence = []
-    frame_count = 0
-    current_index = 0
+    frames = []
 
     while cap.isOpened():
+
         ret, frame = cap.read()
+
         if not ret:
             break
 
-        if frame_count == frame_indices[current_index]:
-            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            results = hands.process(frame_rgb)
-            keypoints = extract_keypoints(results)
-            sequence.append(keypoints)
-            current_index += 1
+        frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
-            if current_index >= len(frame_indices):
-                break
+        results = hands.process(frame_rgb)
 
-        frame_count += 1
+        keypoints = extract_keypoints(results)
+
+        frames.append(keypoints)
 
     cap.release()
 
-    if len(sequence) == SEQUENCE_LENGTH:
-        return np.array(sequence)
+    frames = np.array(frames)
 
-    return None
+    sequences = []
+
+    if len(frames) < SEQUENCE_LENGTH:
+        return sequences
+
+    for start in range(0, len(frames) - SEQUENCE_LENGTH, STRIDE):
+
+        seq = frames[start:start + SEQUENCE_LENGTH]
+
+        sequences.append(seq)
+
+    return sequences
 
 
-print("Processing videos...")
+# =============================
+# MAIN LOOP
+# =============================
 
-for category in os.listdir(DATASET_PATH):
-    category_path = os.path.join(DATASET_PATH, category)
+print("Processing videos...\n")
 
-    if not os.path.isdir(category_path):
+for gesture in os.listdir(DATASET_PATH):
+
+    gesture_path = os.path.join(DATASET_PATH, gesture)
+
+    if not os.path.isdir(gesture_path):
         continue
 
-    for word in os.listdir(category_path):
-        word_path = os.path.join(category_path, word)
+    save_path = os.path.join(OUTPUT_PATH, gesture)
+    os.makedirs(save_path, exist_ok=True)
 
-        if not os.path.isdir(word_path):
-            continue
+    video_files = [
+        f for f in os.listdir(gesture_path)
+        if f.lower().endswith((".mp4", ".mov", ".avi"))
+    ]
 
-        save_word_path = os.path.join(OUTPUT_PATH, word)
-        os.makedirs(save_word_path, exist_ok=True)
+    sample_count = 0
 
-        video_files = [
-            f for f in os.listdir(word_path)
-            if f.endswith(".mp4")
-        ]
+    for video_file in tqdm(video_files):
 
-        for idx, video_file in enumerate(tqdm(video_files)):
-            video_path = os.path.join(word_path, video_file)
+        video_path = os.path.join(gesture_path, video_file)
 
-            sequence = process_video(video_path)
+        sequences = process_video(video_path)
 
-            if sequence is not None:
-                np.save(
-                    os.path.join(save_word_path, f"{idx}.npy"),
-                    sequence
-                )
+        for seq in sequences:
 
-print("✅ All videos processed.")
+            np.save(
+                os.path.join(save_path, f"{sample_count}.npy"),
+                seq
+            )
+
+            sample_count += 1
+
+
+print("\n✅ All videos processed successfully.")

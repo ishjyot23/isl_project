@@ -4,9 +4,10 @@ from tensorflow.keras.applications import MobileNetV2
 from tensorflow.keras.layers import Dense, GlobalAveragePooling2D, Dropout
 from tensorflow.keras.models import Model
 from tensorflow.keras.callbacks import EarlyStopping, ReduceLROnPlateau
+from tensorflow.keras.callbacks import ModelCheckpoint
 import json
 
-IMG_SIZE = 224
+IMG_SIZE = 160
 BATCH_SIZE = 32
 
 # Data augmentation
@@ -53,6 +54,13 @@ base_model = MobileNetV2(
 for layer in base_model.layers:
     layer.trainable = False
 
+checkpoint = ModelCheckpoint(
+    "alphabet_model.h5",
+    monitor="val_accuracy",
+    save_best_only=True,
+    verbose=1
+)
+
 x = base_model.output
 x = GlobalAveragePooling2D()(x)
 x = Dense(256, activation="relu")(x)
@@ -69,14 +77,16 @@ model.compile(
 
 callbacks = [
     EarlyStopping(patience=5, restore_best_weights=True),
-    ReduceLROnPlateau(patience=3, factor=0.2)
+    ReduceLROnPlateau(patience=3, factor=0.2),
+    checkpoint
 ]
 
 history = model.fit(
     train_data,
     validation_data=val_data,
-    epochs=20,
-    callbacks=callbacks
+    epochs=10,
+    callbacks=callbacks,
+    workers=4
 )
 
 model.save("alphabet_model.h5")
